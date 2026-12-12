@@ -762,13 +762,37 @@
   /** 브리핑 뉴스 분야: 구글 뉴스(한국어)의 실제 헤드라인. n은 고를 소식 수. */
   const NEWS_FEEDS = [
     { name: '주요 뉴스', n: 3, url: 'https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko' },
+    { name: '경제 소식', n: 2, q: '(코스피 OR 코스닥 OR 환율 OR 금리 OR 부동산 OR 물가) when:1d' },
+    { name: '세계 경제 소식', n: 1, q: '(뉴욕증시 OR 연준 OR 국제유가 OR 세계 경제 OR 미국 경제 OR 중국 경제) when:1d' },
     { name: '일본 소식', n: 2, q: '일본 when:1d' },
-    { name: '세계 경제 소식', n: 2, q: '(뉴욕증시 OR 연준 OR 국제유가 OR 달러 OR 세계 경제 OR 미국 경제 OR 중국 경제) when:1d' },
     { name: 'AI 기술 소식', n: 2, q: '(오픈AI OR 앤트로픽 OR 제미나이 OR 엔비디아 OR 생성형 AI OR AI 모델 OR 빅테크 AI) when:1d' },
+    { name: '생활 소식', n: 1, q: '(달라지는 제도 OR 생활 정보 OR 소비자 OR 지원금 OR 교통 OR 할인) when:1d' },
+    { name: '건강 소식', n: 1, q: '(건강 OR 의학 OR 질병관리청 OR 독감 OR 수면 OR 운동 효과) when:1d' },
+    { name: '뷰티 업계 소식', n: 1, q: '(K뷰티 OR 화장품 OR 피부과 OR 미용 의료) when:1d' },
+    { name: '스포츠 소식', n: 1, url: 'https://news.google.com/rss/headlines/section/topic/SPORTS?hl=ko&gl=KR&ceid=KR:ko' },
+    { name: '문화·연예 소식', n: 1, url: 'https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=ko&gl=KR&ceid=KR:ko' },
   ];
   const gnews = (q) => 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=ko&gl=KR&ceid=KR:ko';
   const MOTTO = '오늘의 한마디입니다. 완벽하지 않아도 괜찮아요. 오늘 할 수 있는 한 걸음이면 충분합니다.';
+  /** 환율(유럽중앙은행 기준, 영업일마다 갱신): 1달러·100엔이 몇 원인지와 전 영업일 대비. 못 받으면 ''. */
+  async function fxBriefing() {
+    try {
+      const from = ymd(new Date(Date.now() - 9 * 86400000));
+      const j = JSON.parse(await call('httpGet', 'https://api.frankfurter.dev/v1/' + from + '..?base=USD&symbols=KRW,JPY'));
+      const days = Object.keys(j.rates).sort();
+      if (days.length < 2) return '';
+      const r = (d) => ({ usd: j.rates[d].KRW, jpy: j.rates[d].KRW / j.rates[d].JPY * 100 });
+      const a = r(days[days.length - 2]), b = r(days[days.length - 1]);
+      const won = (v) => Math.round(v).toLocaleString('ko-KR') + '원';
+      const diff = (x, y) => { const d = Math.round(y) - Math.round(x); return d > 0 ? '전날보다 ' + d + '원 오른' : d < 0 ? '전날보다 ' + (-d) + '원 내린' : '전날과 같은'; };
+      return '환율입니다. 1달러는 ' + diff(a.usd, b.usd) + ' ' + won(b.usd) + ', 100엔은 ' + diff(a.jpy, b.jpy) + ' ' + won(b.jpy) + '이에요.';
+    } catch (e) {
+      return '';
+    }
+  }
   async function newsBriefing() {
+    const fxP = fxBriefing();
+    const withFx = async (t) => { const fx = await fxP; return fx ? fx + '\n\n' + t : t; };
     const got = await Promise.all(NEWS_FEEDS.map((f) => headlines(f.url || gnews(f.q), 10).catch(() => [])));
     const secs = NEWS_FEEDS.map((f, i) => Object.assign({ hs: got[i] }, f)).filter((x) => x.hs.length);
     if (!secs.length) return '지금은 뉴스를 가져오지 못했어요.\n\n' + MOTTO;
@@ -776,14 +800,14 @@
       const text = await call('ask', PERSONA, '아래는 방금 가져온 실제 뉴스 헤드라인이야. 분야별로 나눠 두었어.\n\n' +
         secs.map((x) => '[' + x.name + '] ' + x.n + '가지\n' + x.hs.map((t) => '- ' + t).join('\n')).join('\n\n') +
         '\n\n아침 브리핑으로 소리 내어 읽을 글을 써 줘. 분야마다 "' + secs[0].name + '입니다."처럼 분야 이름으로 시작하고, ' +
-        '적힌 개수만큼 중요한 소식을 골라 \'첫 번째 소식\', \'두 번째 소식\'처럼 한두 문장씩 쉽게 소개해. 여러 분야에 같은 소식이 있으면 한 번만 말해. ' +
+        '적힌 개수만큼 중요한 소식을 골라 소개해. 두 가지 이상인 분야는 \'첫 번째 소식\', \'두 번째 소식\'처럼 나누고, 소식마다 한두 문장으로 짧고 쉽게 말해. 여러 분야에 같은 소식이 있으면 한 번만 말해. ' +
         '헤드라인에 없는 사실·숫자·배경은 절대 지어내지 말고, 헤드라인 내용만 풀어서 말해. ' +
         '사람 이름에 헤드라인에 없는 직함(대통령·장관 등)을 붙이지 말고, 尹·李 같은 한 글자 약칭은 이름만으로 풀어 (예: 尹 → 윤석열). ' +
         '맨 끝에는 "오늘의 한마디입니다."로 시작하는 짧은 동기부여 한마디를 한두 문장으로 덧붙여. ' +
         '인사말과 날짜는 빼고, 목록 기호 없이, 분야 사이는 빈 줄로 나눠.');
-      return /오늘의 한마디/.test(text) ? text : text + '\n\n' + MOTTO;
+      return withFx(/오늘의 한마디/.test(text) ? text : text + '\n\n' + MOTTO);
     } catch (e) {
-      return secs.map((x) => x.name + '입니다.\n' + x.hs.slice(0, x.n).join('.\n') + '.').join('\n\n') + '\n\n' + MOTTO;
+      return withFx(secs.map((x) => x.name + '입니다.\n' + x.hs.slice(0, x.n).join('.\n') + '.').join('\n\n') + '\n\n' + MOTTO);
     }
   }
   /** 구글 뉴스 RSS의 실제 헤드라인 (언론사 이름·머리표 제거). */
