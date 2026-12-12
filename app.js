@@ -284,30 +284,36 @@
   function tick() {
     const now = new Date();
     const hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
-    const day = (now.getHours() * 60 + now.getMinutes()) / 1440;
-    clockRing.set(day, hm, 'TODAY ' + Math.round(day * 100) + '%');
+    clockRing.set(hourHand(now), hm, now.getHours() < 12 ? 'AM' : 'PM');
     clockChip.innerHTML = '<b>' + hm + '</b>' + (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + '일월화수목금토'[now.getDay()] + '요일';
     paintBriefClock(now);
   }
   const pad = (n) => String(n).padStart(2, '0');
+  /** 링 위치 = 시침 위치: 12시에서 시작해 12시간에 한 바퀴 (예: 3시 = 1/4). */
+  const hourHand = (d) => ((d.getHours() % 12) + d.getMinutes() / 60) / 12;
 
   let weather = null;
   async function loadWeather() {
     try {
       const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + LAT + '&longitude=' + LON +
         '&current=temperature_2m,apparent_temperature,weather_code,relative_humidity_2m,wind_speed_10m&wind_speed_unit=ms' +
-        '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FSeoul&forecast_days=1';
+        '&hourly=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FSeoul&forecast_days=1&past_days=1';
       const j = await (await fetch(u)).json();
       const c = j.current, d = j.daily;
+      // past_days=1이라 daily는 [어제, 오늘], hourly는 어제 0시부터 오늘 23시까지 48칸이다
+      const today = c.time.slice(0, 10), di = Math.max(0, d.time.indexOf(today));
+      const hi = j.hourly.time.indexOf(c.time.slice(0, 13) + ':00'), yT = hi >= 24 ? j.hourly.temperature_2m[hi - 24] : null;
       weather = {
         t: Math.round(c.temperature_2m), feel: Math.round(c.apparent_temperature), hum: c.relative_humidity_2m,
-        wind: c.wind_speed_10m, label: wlabel(c.weather_code), hi: Math.round(d.temperature_2m_max[0]),
-        lo: Math.round(d.temperature_2m_min[0]), rain: d.precipitation_probability_max[0] || 0,
+        wind: c.wind_speed_10m, label: wlabel(c.weather_code), hi: Math.round(d.temperature_2m_max[di]),
+        lo: Math.round(d.temperature_2m_min[di]), rain: d.precipitation_probability_max[di] || 0,
+        vsY: yT == null ? null : Math.round(c.temperature_2m - yT),
       };
+      const vs = weather.vsY == null ? '—' : weather.vsY > 0 ? '+' + weather.vsY + '°' : weather.vsY < 0 ? '−' + (-weather.vsY) + '°' : '±0°';
       wRing.set((weather.t + 10) / 45, weather.t + '°', weather.label);
       document.getElementById('w-metrics').innerHTML =
-        metric('체감', weather.feel + '°') + metric('습도', weather.hum + '%') + metric('바람', weather.wind.toFixed(1) + '<small style="font-size:11px">m/s</small>');
-      document.getElementById('w-sub').textContent = '최고 ' + weather.hi + '°  ·  최저 ' + weather.lo + '°  ·  비 올 확률 ' + weather.rain + '%';
+        metric('어제보다', vs) + metric('체감', weather.feel + '°') + metric('습도', weather.hum + '%');
+      document.getElementById('w-sub').textContent = '최고 ' + weather.hi + '° · 최저 ' + weather.lo + '° · 비 ' + weather.rain + '% · 바람 ' + weather.wind.toFixed(1) + 'm/s';
     } catch (e) {
       document.getElementById('w-sub').textContent = '날씨를 불러오지 못했어요';
     }
@@ -434,7 +440,7 @@
   /** 브리핑·알람 화면의 시계와 날짜. tick()이 10초마다 다시 그려 화면을 켜 둔 채로도 현재 시각을 보여 준다. */
   function paintBriefClock(now) {
     document.getElementById('b-date').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + KDAY[now.getDay()] + '요일';
-    bClock.set((now.getHours() * 60 + now.getMinutes()) / 1440, pad(now.getHours()) + ':' + pad(now.getMinutes()), 'GOOD MORNING');
+    bClock.set(hourHand(now), pad(now.getHours()) + ':' + pad(now.getMinutes()), 'GOOD MORNING');
   }
   const bPanel = h('div', { class: 'card panel', style: { top: '150px' } },
     '<div class="scroll"><div><div class="status" id="b-status"></div><div class="qa-a" id="b-body" style="margin-top:12px;font-size:16px"></div></div></div>');
@@ -697,7 +703,9 @@
     const now = new Date();
     let text = '좋은 아침이에요. 오늘은 ' + (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + '일월화수목금토'[now.getDay()] + '요일입니다.\n\n';
     if (!weather) await Promise.race([loadWeather(), sleep(3000)]); // 날씨가 늦으면 빼고 바로 시작한다
-    if (weather) text += CITY + ' 날씨는 지금 ' + weather.label + ', 기온 ' + weather.t + '도, 체감 ' + weather.feel + '도입니다. 오늘 최고 ' +
+    if (weather) text += CITY + ' 날씨는 지금 ' + weather.label + ', 기온 ' + weather.t + '도' +
+      (weather.vsY ? '로 어제 이맘때보다 ' + Math.abs(weather.vsY) + '도 ' + (weather.vsY > 0 ? '높고' : '낮고') : weather.vsY === 0 ? '로 어제 이맘때와 같고' : '') +
+      ', 체감 ' + weather.feel + '도입니다. 오늘 최고 ' +
       weather.hi + '도, 최저 ' + weather.lo + '도, 비 올 확률은 ' + weather.rain + '퍼센트예요.\n\n';
     const todos = todayReminders();
     if (todos.length) text += '오늘 할 일은 ' + todos.map((r) => (r.time ? spokenTime(r.time) + ' ' : '') + r.text).join(', ') + '입니다.\n\n';
