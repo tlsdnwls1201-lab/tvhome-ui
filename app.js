@@ -287,7 +287,7 @@
     const day = (now.getHours() * 60 + now.getMinutes()) / 1440;
     clockRing.set(day, hm, 'TODAY ' + Math.round(day * 100) + '%');
     clockChip.innerHTML = '<b>' + hm + '</b>' + (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + '일월화수목금토'[now.getDay()] + '요일';
-    if (bTime) bTime.textContent = hm;
+    paintBriefClock(now);
   }
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -431,7 +431,11 @@
   const bClock = ring(150, 4.5, 34);
   Object.assign(bClock.style, { left: '790px', top: '18px', transform: 'scale(.82)' });
   brief.appendChild(bClock);
-  let bTime = null;
+  /** 브리핑·알람 화면의 시계와 날짜. tick()이 10초마다 다시 그려 화면을 켜 둔 채로도 현재 시각을 보여 준다. */
+  function paintBriefClock(now) {
+    document.getElementById('b-date').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + KDAY[now.getDay()] + '요일';
+    bClock.set((now.getHours() * 60 + now.getMinutes()) / 1440, pad(now.getHours()) + ':' + pad(now.getMinutes()), 'GOOD MORNING');
+  }
   const bPanel = h('div', { class: 'card panel', style: { top: '150px' } },
     '<div class="scroll"><div><div class="status" id="b-status"></div><div class="qa-a" id="b-body" style="margin-top:12px;font-size:16px"></div></div></div>');
   brief.appendChild(bPanel);
@@ -445,9 +449,7 @@
   let chime = null, ringTimer = null;
 
   function openBriefing(alarm) {
-    const now = new Date();
-    document.getElementById('b-date').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + KDAY[now.getDay()] + '요일';
-    bClock.set((now.getHours() * 60 + now.getMinutes()) / 1440, pad(now.getHours()) + ':' + pad(now.getMinutes()), 'GOOD MORNING');
+    paintBriefClock(new Date());
     show('brief', bOk);
     if (alarm) wakeWithSong(); else startBriefing();
   }
