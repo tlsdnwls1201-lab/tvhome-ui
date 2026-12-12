@@ -794,7 +794,9 @@
       t.textContent.replace(/\s-\s[^-]+$/, '').replace(/^\[[^\]]*\]\s*/, '').trim()).filter(Boolean);
   }
 
-  // ---------- 알람·할 일 보기 (설정은 폰에서) ----------
+  // ---------- 알람·할 일 (리모컨으로 고치거나 폰에서) ----------
+  // 요일 줄을 고르고 숫자를 누르면 그 시각으로 켠다 (0730 → 07:30, 730·7 → 잠깐 기다리면 07:30·07:00). OK는 켜기/끄기.
+  // '평일'·'주말' 버튼에서 숫자를 누르면 여러 요일을 한꺼번에 바꾼다.
   const al = screen('alarm');
   al.appendChild(h('div', { class: 'page-title' }, '<small>ALARM · SCHEDULE</small>알람과 할 일'));
   const alPanel = h('div', { class: 'card panel' });
@@ -808,27 +810,91 @@
   } }, '유튜브 연결'));
   if (TV.ytOpen) al.appendChild(alYt);
   window.onTvYtClosed = function () { if (current === 'alarm') setFocus(alYt); toast('유튜브 화면을 닫았어요'); };
-  al.appendChild(h('div', { class: 'hint' }, '폰에서 설정 · tlsdnwls1201-lab.github.io/tvhome-ui/phone      뒤로 · 홈으로'));
-  function openAlarm() {
+  al.appendChild(h('div', { class: 'hint' }, '줄을 고르고 숫자로 시간 입력 (예: 0730) · OK 켜기/끄기 · 폰에서도 설정 가능      뒤로 · 홈으로'));
+  const AL_GROUPS = { weekday: ['mon', 'tue', 'wed', 'thu', 'fri'], weekend: ['sat', 'sun'] };
+  const alKeys = (k) => AL_GROUPS[k] || [k];
+  const alDays = () => { DATA.alarm = DATA.alarm || {}; DATA.alarm.days = DATA.alarm.days || {}; return DATA.alarm.days; };
+  function openAlarm(focusKey) {
     const today = new Date().getDay();
     const order = [1, 2, 3, 4, 5, 6, 0];
     const rows = order.map((d) => {
       const c = ((DATA.alarm || {}).days || {})[DAY_KEYS[d]] || {}, song = c.song && c.song.title;
-      return '<div class="sched' + (d === today ? ' today' : '') + '"><span class="sd">' + KDAY[d] + '</span>' +
-        '<span class="st">' + (c.on ? c.time : '—') + '</span><span class="ss">' + (c.on ? esc(song || '') : '꺼짐') + '</span></div>';
+      return '<div class="sched' + (d === today ? ' today' : '') + (c.on ? '' : ' off') + '" data-f data-k="' + DAY_KEYS[d] + '"><span class="sd">' + KDAY[d] + '</span>' +
+        '<span class="st">' + (c.time || '—') + '</span><span class="ss">' + (c.on ? esc(song || '켜짐') : '꺼짐') + '</span></div>';
     }).join('');
     const def = (DATA.alarm || {}).song || {};
-    const now = Date.now(), f = new Date();
+    const f = new Date();
     const rems = (DATA.reminders || []).filter((r) => !r.done && new Date(r.date + 'T' + (r.time || '23:59')) >= new Date(f.getFullYear(), f.getMonth(), f.getDate()))
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).slice(0, 6);
     alPanel.innerHTML =
       '<div style="position:absolute;left:30px;top:24px;width:330px"><div class="label">Weekly alarm</div><div style="margin-top:10px">' + rows + '</div></div>' +
+      '<div class="pill" data-f data-k="weekday" style="left:30px;top:282px;width:156px;height:36px">평일 한꺼번에</div>' +
+      '<div class="pill" data-f data-k="weekend" style="left:198px;top:282px;width:156px;height:36px">주말 한꺼번에</div>' +
+      '<div id="al-help" style="position:absolute;left:30px;top:332px;width:330px;font-size:11px;line-height:1.6;color:var(--sub)">숫자 4자리로 시간을 넣으면 그 요일 알람이 켜져요.<br>OK를 누르면 켜고 끌 수 있어요.</div>' +
       '<div style="position:absolute;left:400px;top:24px;right:30px"><div class="label">Default song</div>' +
       '<div style="margin-top:8px;font-size:15px">' + esc(def.title || (def.url ? def.url : '설정 안 됨 · 기본 알람음')) + '</div>' +
       '<div class="label" style="margin-top:26px">Upcoming · 할 일</div><div style="margin-top:8px">' +
       (rems.length ? rems.map((r) => '<div class="todo"><b>' + r.date.slice(5).replace('-', '/') + ' ' + (r.time || '') + '</b>' + esc(r.text) + '</div>').join('')
         : '<div class="todo none">예정된 할 일이 없어요</div>') + '</div></div>';
-    show('alarm', alSync);
+    alPanel.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('click', () => alarmToggle(e.dataset.k)));
+    show('alarm', alPanel.querySelector('[data-k="' + (focusKey || DAY_KEYS[today]) + '"]'));
+  }
+  /** OK: 그 요일(묶음이면 묶음 전체)을 켜거나 끈다. 묶음은 하나라도 켜져 있으면 모두 끈다. 시간이 없던 요일은 07:00으로 켠다. */
+  function alarmToggle(k) {
+    if (alBuf) { alarmTimeDone(); return; } // 숫자를 넣던 중에 OK → 넣은 시간으로 정한다
+    const days = alDays(), keys = alKeys(k), turnOn = !keys.some((d) => (days[d] || {}).on);
+    keys.forEach((d) => { days[d] = Object.assign({ time: '07:00' }, days[d], { on: turnOn }); });
+    alarmCommit(k, keys.map((d) => ({ d, on: turnOn })), (turnOn ? '켰어요' : '껐어요'));
+  }
+  let alBuf = '', alTimer = null, alTyping = null;
+  function alCancelTyping() { clearTimeout(alTimer); alBuf = ''; alTyping = null; }
+  /** 숫자 키: 고른 줄의 시각 칸에 입력 중인 숫자를 보여 주고, 4자리가 되거나 잠깐 멈추면 정한다. */
+  function alarmDigit(d) {
+    const el = focused && focused.dataset && focused.dataset.k ? focused : null;
+    if (!el) return;
+    if (alTyping !== el.dataset.k) { alCancelTyping(); alTyping = el.dataset.k; }
+    alBuf += d;
+    const shown = (alBuf + '____').slice(0, 4);
+    const target = el.querySelector('.st') || el;
+    if (!target.dataset.label) target.dataset.label = target.textContent;
+    target.textContent = shown.slice(0, 2) + ':' + shown.slice(2);
+    target.classList.add('edit');
+    clearTimeout(alTimer);
+    if (alBuf.length >= 4) alarmTimeDone();
+    else alTimer = setTimeout(alarmTimeDone, 2200);
+  }
+  function alarmTimeDone() {
+    const k = alTyping, b = alBuf;
+    alCancelTyping();
+    if (!k || !b) return;
+    let hh, mm;
+    if (b.length <= 2) { hh = +b; mm = 0; } else if (b.length === 3) { hh = +b[0]; mm = +b.slice(1); } else { hh = +b.slice(0, 2); mm = +b.slice(2, 4); }
+    if (hh > 23 || mm > 59) { toast(b + ' 은(는) 시간이 아니에요. 예: 0730'); openAlarm(k); return; }
+    const t = pad(hh) + ':' + pad(mm), days = alDays(), keys = alKeys(k);
+    keys.forEach((d) => { days[d] = Object.assign({}, days[d], { on: true, time: t }); });
+    alarmCommit(k, keys.map((d) => ({ d, on: true, time: t })), t + '로 맞췄어요');
+  }
+  /** 화면에 바로 반영하고 저장한다. 폰에서 바꾼 다른 요일·노래·할 일을 덮지 않게, 최신본을 받은 뒤 바꾼 칸만 다시 넣어 올린다. */
+  let alSave = Promise.resolve();
+  function alarmCommit(k, changes, msg) {
+    const label = k === 'weekday' ? '평일' : k === 'weekend' ? '주말' : KDAY[DAY_KEYS.indexOf(k)] + '요일';
+    openAlarm(k); refreshAlarm();
+    if (!TV.saveData) { toast('TV 앱을 업데이트해야 저장돼요 · 지금은 폰에서 설정해 주세요'); return; }
+    toast(label + ' ' + msg + ' · 저장 중…');
+    alSave = alSave.then(async () => {
+      try { await call('syncNow'); } catch (e) { /* 못 받아도 가진 데이터에 덮어쓴다 */ }
+      loadData();
+      const days = alDays();
+      changes.forEach((c) => { days[c.d] = Object.assign({ time: '07:00' }, days[c.d], c.time ? { on: c.on, time: c.time } : { on: c.on }); });
+      try {
+        await call('saveData', JSON.stringify(DATA));
+        toast(label + ' ' + msg + ' · 저장 완료');
+      } catch (e) {
+        toast('이 TV에는 맞췄지만 저장소에 올리지 못했어요 · 다시 해 주세요');
+      }
+      loadData();
+      if (current === 'alarm' && !alTyping) openAlarm(focused && focused.dataset && focused.dataset.k || k);
+    });
   }
 
   // ---------- 리모컨 키 ----------
@@ -836,9 +902,10 @@
     const k = ev.key;
     if (current === 'brief' && ringing) { ev.preventDefault(); stopRing(); return; }
     const dir = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[k];
-    if (dir) { ev.preventDefault(); move(dir); return; }
+    if (dir) { ev.preventDefault(); if (current === 'alarm' && alBuf) alarmTimeDone(); move(dir); return; }
     if (k === 'Enter' || k === ' ') { ev.preventDefault(); if (focused) focused.click(); return; }
     if (/^[0-9]$/.test(k) && current === 'home') { typeDigit(k); return; }
+    if (/^[0-9]$/.test(k) && current === 'alarm') { ev.preventDefault(); alarmDigit(k); return; }
     if ((k === 'Escape' || k === 'Backspace') && !isTV) { window.onTvBack(); }
   });
 
@@ -927,10 +994,11 @@
       listen: (id) => cb(id, true, '오늘 저녁 메뉴 추천해 줘', 900),
       ask: (id, ins, prompt) => { window.__lastAsk = prompt; cb(id, true, '쌀쌀한 저녁엔 따뜻한 국물 요리가 좋아요. 된장찌개나 김치찌개 어떠세요?', 1200); },
       httpGet: (id) => cb(id, true, '<rss><channel><item><title>미리보기 헤드라인 하나 - 언론사</title></item><item><title>미리보기 헤드라인 둘 - 언론사</title></item></channel></rss>'),
-      getData: () => JSON.stringify({ alarm: { song: { title: 'IU - 아침 (미리보기)', url: 'https://youtu.be/dQw4w9WgXcQ' },
+      getData: () => JSON.stringify(window.__mockData || (window.__mockData = { alarm: { song: { title: 'IU - 아침 (미리보기)', url: 'https://youtu.be/dQw4w9WgXcQ' },
         days: { mon: { on: true, time: '07:00' }, tue: { on: true, time: '07:30' }, wed: { on: true, time: '07:00' }, thu: { on: true, time: '07:00' },
           fri: { on: true, time: '07:00' }, sat: { on: false, time: '09:00' }, sun: { on: false, time: '09:00' } } },
-        reminders: [{ date: new Date().toISOString().slice(0, 10), time: '15:00', text: '병원 예약 (미리보기)' }] }),
+        reminders: [{ date: new Date().toISOString().slice(0, 10), time: '15:00', text: '병원 예약 (미리보기)' }] })),
+      saveData: (id, j) => { window.__mockData = JSON.parse(j); (window.__saves = window.__saves || []).push(JSON.parse(j)); cb(id, true, 'TV에서 저장', 300); },
       syncNow: (id) => cb(id, true, '{}'), alarmAck: () => {}, releaseWake: () => {}, openUrl: () => true,
       ytOpen: (url, ua, x, y, w, hh, inter) => { window.__ytMock = { url, x, y, w, h: hh, inter }; toast('(미리보기) 유튜브 TV ' + (inter ? '연결 화면' : '알람 노래')); },
       ytClose: () => { window.__ytMock = null; }, ytKey: () => {},
